@@ -31,7 +31,6 @@ export default function HomeClient({ library, error }: HomeClientProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
   const heroRef = useRef<HTMLElement>(null);
-  const wipeRef = useRef<HTMLDivElement>(null);
   const libraryRef = useRef<HTMLElement>(null);
   const progressRef = useRef(0);
   const pointerRef = useRef({ x: 0, y: 0 });
@@ -101,9 +100,8 @@ export default function HomeClient({ library, error }: HomeClientProps) {
 
     const spacer = spacerRef.current;
     const hero = heroRef.current;
-    const wipe = wipeRef.current;
     const libraryLayer = libraryRef.current;
-    if (!spacer || !hero || !wipe || !libraryLayer) return;
+    if (!spacer || !hero || !libraryLayer) return;
 
     const ctx = gsap.context(() => {
       // Raw page progress for the 3D scene.
@@ -125,14 +123,9 @@ export default function HomeClient({ library, error }: HomeClientProps) {
         defaults: { ease: "none" },
         scrollTrigger: { trigger: spacer, start: "top top", end: "bottom bottom", scrub: true },
       });
-      tl.to(hero, { autoAlpha: 0, y: -64, duration: 0.08 }, JOURNEY.heroHold + 0.005)
-        .fromTo(
-          wipe,
-          { autoAlpha: 0 },
-          { autoAlpha: 0.92, duration: 0.055, ease: "power1.in" },
-          JOURNEY.chromaPeak - 0.005,
-        )
-        .to(wipe, { autoAlpha: 0, duration: 0.062, ease: "power2.out" }, JOURNEY.chromaEnd - 0.07)
+      // The chromatic phase itself is rendered in WebGL by the portal shader;
+      // the DOM only fades the hero copy out and the library copy in.
+      tl.to(hero, { autoAlpha: 0, y: -64, duration: 0.085 }, JOURNEY.heroHold + 0.005)
         .fromTo(
           libraryLayer,
           { autoAlpha: 0, y: 40 },
@@ -234,22 +227,6 @@ export default function HomeClient({ library, error }: HomeClientProps) {
           className="pointer-events-none fixed inset-0 z-0 bg-[radial-gradient(55%_45%_at_68%_42%,rgba(190,200,230,0.2),transparent_70%)]"
         />
       )}
-
-      {/* Chromatic wipe: a full-bleed liquid sheen that carries the star into the library. */}
-      <div
-        ref={wipeRef}
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-[5]"
-        style={{ visibility: "hidden", opacity: 0 }}
-      >
-        <div className="absolute inset-0 bg-black" />
-        {/* Diagonal liquid-chrome bands: light, dark and spectral zones keep it metallic */}
-        <div className="absolute -inset-[20%] -rotate-[10deg] bg-[linear-gradient(112deg,#0b0618_0%,#3b2bd6_6%,#cfe0ff_11%,#ff6fd0_17%,#120c26_23%,#ffe9a8_29%,#7dffe4_35%,#1b1f6b_42%,#f3f6ff_48%,#2a1a5e_54%,#ff9fbf_60%,#8f6bff_66%,#0e2a66_72%,#9fe8ff_78%,#120c26_85%,#b9a4ff_91%,#0b0618_100%)] opacity-95 blur-[18px]" />
-        {/* Sharp gloss streaks, like mirror highlights sliding across brushed metal */}
-        <div className="absolute -inset-[20%] -rotate-[10deg] bg-[repeating-linear-gradient(112deg,rgba(255,255,255,0)_0%,rgba(255,255,255,0.9)_1.1%,rgba(255,255,255,0)_2.6%,rgba(255,255,255,0)_6%,rgba(255,255,255,0.5)_7%,rgba(255,255,255,0)_8.2%,rgba(0,0,0,0.65)_12.5%,rgba(0,0,0,0)_17%)] opacity-70 blur-[3px]" />
-        {/* Corner falloff keeps the sheen from looking like flat fog */}
-        <div className="absolute inset-0 bg-[radial-gradient(70%_70%_at_54%_44%,rgba(0,0,0,0)_0%,rgba(0,0,0,0.2)_60%,rgba(0,0,0,0.7)_100%)]" />
-      </div>
 
       <Nav onSearch={() => setSearchOpen(true)} onNotebooks={goToLibrary} />
 

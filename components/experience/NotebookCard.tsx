@@ -6,19 +6,100 @@ import * as THREE from "three";
 import type { Subject } from "@/lib/library";
 import { pad2 } from "@/lib/format";
 import { lerp } from "@/lib/journey";
-import {
-  CARD_H,
-  CARD_W,
-} from "./layout";
+import { CARD_H, CARD_W } from "./layout";
 import { createGlassSlabGeometry, createRoundedRectFrameGeometry } from "./geometry";
 
 const TEXTURE_W = 1024;
 const TEXTURE_H = 640;
 const RADIUS = 0.13;
-const FRAME_BORDER = 0.05;
-const SLAB_DEPTH = 0.05;
-const FRAME_DEPTH = 0.088;
+/** Thin polished silver rim. */
+const FRAME_BORDER = 0.034;
+/** Thick smoked-glass slab behind the face. */
+const SLAB_DEPTH = 0.07;
+const FRAME_DEPTH = 0.115;
+/** Extruded bevels push the slab's front face to this depth. */
+const FACE_Z = 0.0525;
+const TEXT_Z = 0.056;
 const FONT_STACK = 'Geist, "Helvetica Neue", Arial, sans-serif';
+
+/** Faint inner smoke tints: teal, violet, mauve, ice blue. */
+const TINTS: Array<[number, number, number]> = [
+  [0.36, 0.8, 0.82],
+  [0.6, 0.5, 0.95],
+  [0.74, 0.58, 0.72],
+  [0.42, 0.62, 0.9],
+];
+
+const SMOKE_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const SMOKE_FRAGMENT = /* glsl */ `
+precision highp float;
+uniform float uTime;
+uniform float uSeed;
+uniform float uHover;
+uniform vec3 uTint;
+varying vec2 vUv;
+
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+float fbm(vec2 p) {
+  float s = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    s += a * noise(p);
+    p = p * 2.03 + vec2(11.7, 5.3);
+    a *= 0.5;
+  }
+  return s;
+}
+
+void main() {
+  vec2 uv = vUv;
+  float t = uTime * 0.055;
+  vec2 p = uv * vec2(1.6, 1.0) + uSeed;
+
+  // Two layers of slow smoke drifting inside the glass.
+  float warp = fbm(p * 1.3 - vec2(t, -t * 0.6));
+  float n1 = fbm(p * 1.9 + vec2(t, -t * 0.5) + warp * 0.9);
+  float n2 = fbm(p * 3.6 - vec2(t * 0.7, t * 0.35) + uSeed * 2.0);
+  float smoke = smoothstep(0.3, 0.82, n1 * 0.78 + n2 * 0.32);
+
+  // Diagonal silver sheen that slides across the panel on hover.
+  float diag = uv.x * 0.8 + uv.y * 0.55;
+  float sheen = smoothstep(0.26, 0.0, abs(diag - 0.62 + 0.12 * sin(t * 1.8 + uSeed * 6.0 + uHover * 0.7)));
+  sheen += 0.5 * smoothstep(0.12, 0.0, abs(diag - 0.38 + 0.08 * cos(t * 1.3 + uSeed * 3.0)));
+
+  vec3 base = vec3(0.028, 0.031, 0.048);
+  vec3 col = base;
+  col = mix(col, uTint * 0.62, smoke * 0.66);
+  col += vec3(0.82, 0.86, 0.96) * sheen * (0.13 + 0.1 * uHover);
+
+  // Soft darkening near the rim for depth.
+  float edge = smoothstep(0.0, 0.2, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+  col *= 0.74 + 0.26 * edge;
+  col += vec3(0.035) * uHover;
+
+  float alpha = 0.78 + 0.1 * smoke + 0.05 * sheen;
+  gl_FragColor = vec4(col, alpha);
+}
+`;
 
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const words = text.split(/\s+/).filter(Boolean);
@@ -43,25 +124,25 @@ function fitTitle(
   maxWidth: number,
   maxLines: number,
 ): { size: number; lines: string[] } {
-  for (let size = 88; size >= 50; size -= 4) {
-    ctx.font = `600 ${size}px ${FONT_STACK}`;
+  for (let size = 84; size >= 48; size -= 4) {
+    ctx.font = `500 ${size}px ${FONT_STACK}`;
     const lines = wrapLines(ctx, text, maxWidth);
     const widest = Math.max(...lines.map((line) => ctx.measureText(line).width));
     if (lines.length <= maxLines && widest <= maxWidth) return { size, lines };
   }
-  ctx.font = `600 50px ${FONT_STACK}`;
+  ctx.font = `500 48px ${FONT_STACK}`;
   const lines = wrapLines(ctx, text, maxWidth);
   if (lines.length > maxLines) {
     lines.length = maxLines;
     lines[maxLines - 1] = `${lines[maxLines - 1].slice(0, -1)}…`;
   }
-  return { size: 50, lines };
+  return { size: 48, lines };
 }
 
 /** Draws the notebook face (text only, transparent background) onto a canvas. */
 function drawCardTexture(ctx: CanvasRenderingContext2D, subject: Subject): void {
-  const ink = "#f3f4f8";
-  const pad = 60;
+  const ink = "#ffffff";
+  const pad = 62;
 
   ctx.clearRect(0, 0, TEXTURE_W, TEXTURE_H);
   ctx.save();
@@ -71,39 +152,39 @@ function drawCardTexture(ctx: CanvasRenderingContext2D, subject: Subject): void 
   ctx.fillStyle = ink;
   ctx.textAlign = "left";
   ctx.font = `500 30px ${FONT_STACK}`;
-  ctx.fillText(pad2(subject.index), pad, 98);
+  ctx.fillText(pad2(subject.index), pad, 100);
 
-  ctx.fillStyle = "rgba(243,244,248,0.62)";
+  ctx.fillStyle = "rgba(255,255,255,0.62)";
   ctx.textAlign = "right";
   ctx.font = `500 24px ${FONT_STACK}`;
-  ctx.fillText(subject.code || "NOTEBOOK", TEXTURE_W - pad, 96);
+  ctx.fillText(subject.code || "NOTEBOOK", TEXTURE_W - pad, 98);
 
   // Hairline rule.
-  ctx.strokeStyle = "rgba(255,255,255,0.15)";
+  ctx.strokeStyle = "rgba(255,255,255,0.16)";
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(pad, 130);
-  ctx.lineTo(TEXTURE_W - pad, 130);
+  ctx.moveTo(pad, 134);
+  ctx.lineTo(TEXTURE_W - pad, 134);
   ctx.stroke();
 
   // Subject name, vertically centred between the rule and the footer.
   const maxWidth = TEXTURE_W - pad * 2;
   const { size, lines } = fitTitle(ctx, subject.name, maxWidth, 2);
   const lineHeight = size * 0.98;
-  const blockTop = 162;
-  const blockBottom = 492;
+  const blockTop = 166;
+  const blockBottom = 494;
   const blockHeight = lines.length * lineHeight;
   const firstBaseline = blockTop + (blockBottom - blockTop - blockHeight) / 2 + size * 0.8;
 
   ctx.fillStyle = ink;
   ctx.textAlign = "left";
-  ctx.font = `600 ${size}px ${FONT_STACK}`;
+  ctx.font = `500 ${size}px ${FONT_STACK}`;
   lines.forEach((line, index) => {
     ctx.fillText(line, pad, firstBaseline + index * lineHeight);
   });
 
   // Footer: resource count (left) and "Open" with an arrow (right).
-  ctx.fillStyle = "rgba(243,244,248,0.68)";
+  ctx.fillStyle = "rgba(255,255,255,0.66)";
   ctx.textAlign = "left";
   ctx.font = `500 26px ${FONT_STACK}`;
   ctx.fillText(
@@ -136,16 +217,25 @@ function drawCardTexture(ctx: CanvasRenderingContext2D, subject: Subject): void 
 
 interface NotebookCardProps {
   subject: Subject;
+  /** Position in the library; selects the smoke tint. */
+  index: number;
   hovered: boolean;
   pointerRef: React.RefObject<{ x: number; y: number }>;
   reducedMotion: boolean;
 }
 
 /**
- * A floating smoked-glass notebook: an extruded rounded glass slab with chrome
- * rim and frame, a crisp canvas-texture face, and a damped hover response.
+ * A floating smoked-glass notebook: a thick glass slab with a thin polished
+ * silver rim, a flowing inner smoke shader, crisp canvas-texture typography
+ * and a damped hover response.
  */
-export default function NotebookCard({ subject, hovered, pointerRef, reducedMotion }: NotebookCardProps) {
+export default function NotebookCard({
+  subject,
+  index,
+  hovered,
+  pointerRef,
+  reducedMotion,
+}: NotebookCardProps) {
   const groupRef = useRef<THREE.Group>(null);
   const hoverValue = useRef(0);
   const hoveredRef = useRef(hovered);
@@ -166,36 +256,67 @@ export default function NotebookCard({ subject, hovered, pointerRef, reducedMoti
     [],
   );
   const textGeometry = useMemo(() => {
-    const width = CARD_W - 0.16;
+    const width = CARD_W - 0.2;
+    return new THREE.PlaneGeometry(width, width * (TEXTURE_H / TEXTURE_W));
+  }, []);
+  const smokeGeometry = useMemo(() => {
+    const width = CARD_W - 0.1;
     return new THREE.PlaneGeometry(width, width * (TEXTURE_H / TEXTURE_W));
   }, []);
 
   const materials = useMemo(() => {
     const glass = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color("#0a0b10"),
-      metalness: 0.25,
-      roughness: 0.16,
+      color: new THREE.Color("#0c0e17"),
+      metalness: 0.2,
+      roughness: 0.12,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.55,
       depthWrite: false,
       clearcoat: 1,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 1.3,
-      iridescence: 0.45,
-      iridescenceIOR: 1.85,
-      iridescenceThicknessMinimum: 140,
-      iridescenceThicknessMaximum: 520,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.7,
     });
     const chrome = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color("#d7dbe4"),
+      color: new THREE.Color("#ffffff"),
       metalness: 1,
-      roughness: 0.1,
-      envMapIntensity: 1.5,
+      roughness: 0.07,
+      envMapIntensity: 2.1,
       clearcoat: 1,
-      clearcoatRoughness: 0.05,
+      clearcoatRoughness: 0.03,
+      iridescence: 0.3,
+      iridescenceIOR: 1.6,
+      iridescenceThicknessMinimum: 180,
+      iridescenceThicknessMaximum: 520,
     });
     return { glass, chrome };
   }, []);
+
+  const tint = useMemo(() => {
+    const t = TINTS[Math.abs(index) % TINTS.length];
+    return new THREE.Color(t[0], t[1], t[2]);
+  }, [index]);
+
+  const smokeUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uSeed: { value: 1.7 + (index * 3.31) % 9.0 },
+      uHover: { value: 0 },
+      uTint: { value: tint },
+    }),
+    [index, tint],
+  );
+  const smokeMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: SMOKE_VERTEX,
+        fragmentShader: SMOKE_FRAGMENT,
+        uniforms: smokeUniforms,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [smokeUniforms],
+  );
 
   const textureData = useMemo(() => {
     if (typeof document === "undefined") return null;
@@ -228,7 +349,7 @@ export default function NotebookCard({ subject, hovered, pointerRef, reducedMoti
     };
     document.fonts.ready.then(redraw).catch(() => {});
     Promise.all([
-      document.fonts.load(`600 84px ${FONT_STACK}`),
+      document.fonts.load(`500 84px ${FONT_STACK}`),
       document.fonts.load(`500 26px ${FONT_STACK}`),
     ])
       .then(redraw)
@@ -244,11 +365,13 @@ export default function NotebookCard({ subject, hovered, pointerRef, reducedMoti
       glassGeometry.dispose();
       frameGeometry.dispose();
       textGeometry.dispose();
+      smokeGeometry.dispose();
       materials.glass.dispose();
       materials.chrome.dispose();
+      smokeMaterial.dispose();
       textureData?.texture.dispose();
     };
-  }, [glassGeometry, frameGeometry, textGeometry, materials, textureData]);
+  }, [glassGeometry, frameGeometry, textGeometry, smokeGeometry, materials, smokeMaterial, textureData]);
 
   useFrame((_, delta) => {
     const group = groupRef.current;
@@ -260,21 +383,24 @@ export default function NotebookCard({ subject, hovered, pointerRef, reducedMoti
     const pointer = pointerRef.current ?? { x: 0, y: 0 };
 
     group.scale.setScalar(1 + 0.05 * h);
-    group.position.z = 0.24 * h;
+    group.position.z = 0.26 * h;
     group.rotation.x = -pointer.y * 0.08 * h;
     group.rotation.y = pointer.x * 0.11 * h;
 
-    materials.glass.opacity = lerp(0.56, 0.68, h);
-    materials.glass.envMapIntensity = lerp(1.3, 1.95, h);
-    materials.chrome.roughness = lerp(0.1, 0.045, h);
+    materials.glass.opacity = lerp(0.55, 0.68, h);
+    materials.glass.envMapIntensity = lerp(1.7, 2.3, h);
+    materials.chrome.roughness = lerp(0.07, 0.035, h);
+    smokeUniforms.uHover.value = h;
+    if (!reducedMotion) smokeUniforms.uTime.value += dt;
   });
 
   return (
     <group ref={groupRef}>
       <mesh geometry={frameGeometry} material={materials.chrome} renderOrder={1} />
-      <mesh geometry={glassGeometry} material={[materials.glass, materials.chrome]} renderOrder={2} />
+      <mesh geometry={glassGeometry} material={materials.glass} renderOrder={2} />
+      <mesh geometry={smokeGeometry} material={smokeMaterial} position={[0, 0, FACE_Z]} renderOrder={3} />
       {textureData ? (
-        <mesh geometry={textGeometry} position={[0, 0, 0.054]} renderOrder={3}>
+        <mesh geometry={textGeometry} position={[0, 0, TEXT_Z]} renderOrder={4}>
           <meshBasicMaterial map={textureData.texture} transparent depthWrite={false} toneMapped={false} />
         </mesh>
       ) : null}

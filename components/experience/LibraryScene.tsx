@@ -41,10 +41,98 @@ function cardPose(index: number, count: number, layout: SceneLayout, e: number):
   };
 }
 
+const BACKDROP_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+const BACKDROP_FRAGMENT = /* glsl */ `
+precision highp float;
+uniform float uTime;
+uniform float uAspect;
+varying vec2 vUv;
+void main() {
+  // Deep violet studio haze behind the spine, fading to black at the edges.
+  vec2 p = (vUv - vec2(0.68, 0.52)) * vec2(uAspect, 1.0) * 2.0;
+  float r = length(p);
+  vec3 core = vec3(0.105, 0.064, 0.205);
+  vec3 mid = vec3(0.040, 0.025, 0.082);
+  vec3 edge = vec3(0.004, 0.003, 0.010);
+  vec3 col = mix(core, mid, smoothstep(0.0, 0.6, r));
+  col = mix(col, edge, smoothstep(0.35, 1.25, r));
+  float haze = 0.5 + 0.5 * sin(vUv.y * 7.0 + vUv.x * 4.0 + uTime * 0.12);
+  col += vec3(0.012, 0.008, 0.024) * haze;
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+const DUST_VERTEX = /* glsl */ `
+attribute float aSize;
+attribute float aSeed;
+uniform float uTime;
+uniform float uPixelRatio;
+varying float vAlpha;
+void main() {
+  vec3 p = position;
+  p.y = mod(p.y + uTime * (0.04 + aSeed * 0.12) + 10.0, 20.0) - 10.0;
+  p.x += sin(uTime * 0.25 + aSeed * 24.0) * 0.05;
+  p.z += cos(uTime * 0.2 + aSeed * 17.0) * 0.04;
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = (1.6 + aSize * 5.0) * uPixelRatio * (7.0 / max(0.5, -mv.z));
+  float twinkle = 0.4 + 0.6 * (0.5 + 0.5 * sin(uTime * (0.5 + aSeed * 1.6) + aSeed * 31.0));
+  vAlpha = twinkle * smoothstep(10.0, 7.4, abs(p.y));
+}
+`;
+
+const DUST_FRAGMENT = /* glsl */ `
+precision mediump float;
+uniform float uOpacity;
+varying float vAlpha;
+void main() {
+  float d = length(gl_PointCoord - 0.5);
+  float a = smoothstep(0.5, 0.06, d);
+  gl_FragColor = vec4(vec3(0.82, 0.80, 1.0), a * a * vAlpha * uOpacity);
+}
+`;
+
+function createDustGeometry(count: number): THREE.BufferGeometry {
+  const positions = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+  const seeds = new Float32Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const rx = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    const ry = Math.sin(i * 269.5 + 183.3) * 43758.5453;
+    const rz = Math.sin(i * 419.2 + 371.9) * 43758.5453;
+    const rs = Math.sin(i * 97.3 + 41.1) * 43758.5453;
+    const a = rx - Math.floor(rx);
+    const b = ry - Math.floor(ry);
+    const c = rz - Math.floor(rz);
+    const s = rs - Math.floor(rs);
+    // Denser near the column, thinning outward.
+    const radius = 0.25 + Math.pow(a, 0.7) * 3.1;
+    const theta = b * Math.PI * 2;
+    positions[i * 3] = Math.cos(theta) * radius;
+    positions[i * 3 + 1] = (c * 2 - 1) * 10;
+    positions[i * 3 + 2] = Math.sin(theta) * radius;
+    sizes[i] = s;
+    seeds[i] = (s * 7.13) % 1;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+  geometry.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
+  return geometry;
+}
+
 /**
- * The chrome spine plus the floating glass notebooks that spiral around it.
- * Scroll drives the convergence: cards sweep around the spine, rise along it
- * and settle into their final positions, where they become clickable.
+ * The chrome spine, its violet dust cloud and the floating glass notebooks
+ * that spiral around it. Scroll drives the convergence: cards sweep around the
+ * spine, rise along it and settle into their final positions, where they
+ * become clickable.
  */
 export default function LibraryScene({
   subjects,
@@ -59,34 +147,84 @@ export default function LibraryScene({
   const slotRefs = useRef<Array<THREE.Group | null>>([]);
   const [hovered, setHovered] = useState<string | null>(null);
 
-  const { camera, gl } = useThree();
+  const { camera, gl, size } = useThree();
   const { open } = useNotebookTransition();
   const router = useRouter();
 
-  const spineGeometry = useMemo(() => createSpineGeometry(quality === "high" ? 15 : 11, 8.8), [quality]);
+  const spineGeometry = useMemo(
+    () => createSpineGeometry(quality === "high" ? 20 : 14, 9.2, quality === "high" ? "high" : "low"),
+    [quality],
+  );
   const spineMaterial = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color("#ccd0da"),
+        color: new THREE.Color("#e4e2f4"),
         metalness: 1,
-        roughness: 0.08,
-        envMapIntensity: 1.45,
+        roughness: 0.085,
+        envMapIntensity: 1.8,
         clearcoat: 1,
-        clearcoatRoughness: 0.05,
-        iridescence: 0.35,
+        clearcoatRoughness: 0.035,
+        iridescence: 0.42,
         iridescenceIOR: 1.7,
-        iridescenceThicknessMinimum: 140,
-        iridescenceThicknessMaximum: 560,
+        iridescenceThicknessMinimum: 160,
+        iridescenceThicknessMaximum: 640,
       }),
     [],
+  );
+
+  const backdropUniforms = useMemo(() => ({ uTime: { value: 0 }, uAspect: { value: 1.6 } }), []);
+  const backdropMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: BACKDROP_VERTEX,
+        fragmentShader: BACKDROP_FRAGMENT,
+        uniforms: backdropUniforms,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [backdropUniforms],
+  );
+  const backdropGeometry = useMemo(() => new THREE.PlaneGeometry(2, 2), []);
+
+  const dustCount = quality === "high" ? 1700 : 750;
+  const dustGeometry = useMemo(() => createDustGeometry(dustCount), [dustCount]);
+  const dustUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uPixelRatio: { value: 1 },
+      uOpacity: { value: 0 },
+    }),
+    [],
+  );
+  const dustMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: DUST_VERTEX,
+        fragmentShader: DUST_FRAGMENT,
+        uniforms: dustUniforms,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [dustUniforms],
   );
 
   useEffect(() => {
     return () => {
       spineGeometry.dispose();
       spineMaterial.dispose();
+      backdropGeometry.dispose();
+      backdropMaterial.dispose();
+      dustGeometry.dispose();
+      dustMaterial.dispose();
     };
-  }, [spineGeometry, spineMaterial]);
+  }, [spineGeometry, spineMaterial, backdropGeometry, backdropMaterial, dustGeometry, dustMaterial]);
+
+  useEffect(() => {
+    backdropUniforms.uAspect.value = size.width / Math.max(1, size.height);
+  }, [size.width, size.height, backdropUniforms]);
 
   // Pointer cursor + route prefetch for the hovered card.
   useEffect(() => {
@@ -113,9 +251,19 @@ export default function LibraryScene({
 
     const t = state.clock.elapsedTime;
     const idle = reducedMotion ? 0 : 1;
+    const pointer = pointerRef.current ?? { x: 0, y: 0 };
     const q = clamp01((p - JOURNEY.libraryStart) / (JOURNEY.libraryEnd - JOURNEY.libraryStart));
     const e = q >= 0.985 ? 1 : easeInOutCubic(q);
     const count = subjects.length;
+
+    // Whole composition drifts slightly with the pointer.
+    group.rotation.y = pointer.x * 0.045 * idle;
+    group.rotation.x = -pointer.y * 0.03 * idle;
+
+    backdropUniforms.uTime.value = reducedMotion ? 0 : t;
+    dustUniforms.uTime.value = reducedMotion ? 0 : t;
+    dustUniforms.uPixelRatio.value = gl.getPixelRatio();
+    dustUniforms.uOpacity.value = lerp(0.55, 0.95, clamp01(e * 1.4));
 
     const spine = spineRef.current;
     if (spine) {
@@ -124,7 +272,7 @@ export default function LibraryScene({
         layout.spine.y + lerp(-1.1, 0, e) + Math.sin(t * 0.32) * 0.05 * idle,
         layout.spine.z,
       );
-      spine.rotation.y = lerp(-1.2, 0.06, e) + Math.sin(t * 0.24) * 0.06 * idle;
+      spine.rotation.y = lerp(-1.2, 0.06, e) + Math.sin(t * 0.24) * 0.07 * idle;
       const squash = lerp(0.88, 1, e);
       spine.scale.set(layout.spine.scale * squash, layout.spine.scale, layout.spine.scale * squash);
     }
@@ -207,12 +355,25 @@ export default function LibraryScene({
 
   return (
     <group ref={groupRef} visible={false}>
+      {/* Violet studio backdrop behind the sculpture. */}
+      <mesh
+        geometry={backdropGeometry}
+        material={backdropMaterial}
+        frustumCulled={false}
+        renderOrder={-10}
+      />
+
+      {/* Suspended dust cloud around the spine. */}
+      <points
+        geometry={dustGeometry}
+        material={dustMaterial}
+        position={[layout.spine.x, 0, layout.spine.z]}
+        frustumCulled={false}
+        renderOrder={0}
+      />
+
       <group ref={spineRef} position={[layout.spine.x, layout.spine.y, layout.spine.z]}>
-        <mesh
-          geometry={spineGeometry}
-          material={spineMaterial}
-          scale={[layout.spine.scale, layout.spine.scale, layout.spine.scale]}
-        />
+        <mesh geometry={spineGeometry} material={spineMaterial} />
       </group>
 
       {subjects.map((subject, index) => (
@@ -228,6 +389,7 @@ export default function LibraryScene({
         >
           <NotebookCard
             subject={subject}
+            index={index}
             hovered={hovered === subject.slug}
             pointerRef={pointerRef}
             reducedMotion={reducedMotion}

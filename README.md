@@ -79,7 +79,7 @@ Pages revalidate every 5 minutes, so Drive changes appear without a redeploy.
 ```
 app/                 routes, API handlers, global styles
 components/
-  experience/        three.js scene: star geometry, spine, glass cards, layout math
+  experience/        three.js scene: chrome star, chromatic portal shader, chrome spine, glass cards, procedural studio lighting, layout math
   home/              HomeClient — scroll timeline, overlays, library index
   subject/           SubjectWorkspace and DocumentViewer (pdf.js)
   Nav, SearchPanel, NotebookTransition, SiteFooter
@@ -90,8 +90,12 @@ scripts/             copy-pdf-worker.mjs and patch-next-workers.mjs (run on post
 
 ## Motion and performance notes
 
-- The scroll timeline in `components/home/HomeClient.tsx` is pinned to page progress; `lib/journey.ts` holds the keyframes, and `components/experience/layout.ts` holds the responsive composition math.
-- The renderer caps pixel ratio, drops to a lighter star mesh on small screens, pauses when the canvas is off-screen and disposes geometry and materials on unmount.
+- One fixed WebGL canvas renders the whole journey. `lib/journey.ts` holds the scroll keyframes, `components/experience/layout.ts` holds the responsive composition math, and GSAP ScrollTrigger feeds page progress to the scene and the DOM overlays.
+- Chrome look: `Studio.tsx` paints a high-contrast photo-studio map (bright dome, dark bands, strip lights, colour accents) into an equirectangular canvas and filters it with PMREM, so the metal reflects a real environment without any external HDRI file. The star (`geometry.ts` → `ChromeStar.tsx`) is a twisted, fluted L^p-star surface with a metalness-1 physical material; the spine is built from merged lobed ring shells and swept horns/wings (`createSpineGeometry`).
+- The chromatic phase is a full-screen shader (`ChromaticPortal.tsx`): the same liquid field is sampled at three radial scales for R, G and B, which splits the mirror bands into spectral fringes; a star-shaped aperture then opens to reveal the library behind it.
+- Notebooks are thick glass slabs with a thin polished rim, a flowing inner smoke shader and canvas-texture typography; scroll moves every panel along one shared spiral around the spine.
+- Render quality: the renderer uses a device pixel ratio up to 2 on capable machines (1.25 on low-power devices), ACES filmic tone mapping, antialiasing, and high-resolution procedural geometry. Low-power devices get lighter meshes, fewer dust particles and a smaller environment map. Geometry, textures, materials and the environment target are disposed on unmount.
+- Cursor tilt uses damped interpolation; pointer listeners are passive; cards and the spine are hidden outside their scroll phases so the scene stays light.
 - `prefers-reduced-motion` removes idle motion and shortens transitions.
 - The scroll spacer gives way to plain links under the canvas, so the library stays usable with a keyboard. Cards are focusable, the search overlay traps focus and closes on `Esc`, and the reader supports arrow keys, `+`/`-` and `Esc`.
 
