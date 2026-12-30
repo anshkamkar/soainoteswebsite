@@ -32,3 +32,6 @@ yarn-error.log*
 /temp/
 *.log
 .preview/
+/freebuff-sites-build/
+/.open-next/
+/.wrangler/
