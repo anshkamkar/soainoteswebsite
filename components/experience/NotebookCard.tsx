@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import type { Subject } from "@/lib/library";
 import { pad2 } from "@/lib/format";
@@ -9,8 +9,10 @@ import { lerp } from "@/lib/journey";
 import { CARD_H, CARD_W } from "./layout";
 import { createGlassSlabGeometry, createRoundedRectFrameGeometry } from "./geometry";
 
-const TEXTURE_W = 1024;
-const TEXTURE_H = 640;
+const TEXTURE_W = 1536;
+const TEXTURE_H = 960;
+/** The face is drawn in a 1024 x 640 design space and scaled to the canvas. */
+const TEXTURE_SCALE = TEXTURE_W / 1024;
 const RADIUS = 0.13;
 /** Thin polished silver rim. */
 const FRAME_BORDER = 0.034;
@@ -43,6 +45,7 @@ precision highp float;
 uniform float uTime;
 uniform float uSeed;
 uniform float uHover;
+uniform float uFade;
 uniform vec3 uTint;
 varying vec2 vUv;
 
@@ -97,7 +100,7 @@ void main() {
   col += vec3(0.035) * uHover;
 
   float alpha = 0.78 + 0.1 * smoke + 0.05 * sheen;
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(col, alpha * uFade);
 }
 `;
 
@@ -146,6 +149,7 @@ function drawCardTexture(ctx: CanvasRenderingContext2D, subject: Subject): void 
 
   ctx.clearRect(0, 0, TEXTURE_W, TEXTURE_H);
   ctx.save();
+  ctx.scale(TEXTURE_SCALE, TEXTURE_SCALE);
   ctx.textBaseline = "alphabetic";
 
   // Index (top-left) and subject code (top-right).
@@ -157,18 +161,18 @@ function drawCardTexture(ctx: CanvasRenderingContext2D, subject: Subject): void 
   ctx.fillStyle = "rgba(255,255,255,0.62)";
   ctx.textAlign = "right";
   ctx.font = `500 24px ${FONT_STACK}`;
-  ctx.fillText(subject.code || "NOTEBOOK", TEXTURE_W - pad, 98);
+  ctx.fillText(subject.code || "NOTEBOOK", 1024 - pad, 98);
 
   // Hairline rule.
   ctx.strokeStyle = "rgba(255,255,255,0.16)";
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(pad, 134);
-  ctx.lineTo(TEXTURE_W - pad, 134);
+  ctx.lineTo(1024 - pad, 134);
   ctx.stroke();
 
   // Subject name, vertically centred between the rule and the footer.
-  const maxWidth = TEXTURE_W - pad * 2;
+  const maxWidth = 1024 - pad * 2;
   const { size, lines } = fitTitle(ctx, subject.name, maxWidth, 2);
   const lineHeight = size * 0.98;
   const blockTop = 166;
@@ -190,20 +194,20 @@ function drawCardTexture(ctx: CanvasRenderingContext2D, subject: Subject): void 
   ctx.fillText(
     `${subject.resourceCount} ${subject.resourceCount === 1 ? "resource" : "resources"}`,
     pad,
-    TEXTURE_H - 54,
+    640 - 54,
   );
 
   ctx.fillStyle = ink;
   ctx.textAlign = "right";
   ctx.font = `500 26px ${FONT_STACK}`;
-  ctx.fillText("Open", TEXTURE_W - pad - 40, TEXTURE_H - 54);
+  ctx.fillText("Open", 1024 - pad - 40, 640 - 54);
 
   ctx.strokeStyle = ink;
   ctx.lineWidth = 2.6;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  const ax = TEXTURE_W - pad - 6;
-  const ay = TEXTURE_H - 68;
+  const ax = 1024 - pad - 6;
+  const ay = 640 - 68;
   ctx.beginPath();
   ctx.moveTo(ax - 22, ay + 16);
   ctx.lineTo(ax, ay - 6);
@@ -222,6 +226,8 @@ interface NotebookCardProps {
   hovered: boolean;
   pointerRef: React.RefObject<{ x: number; y: number }>;
   reducedMotion: boolean;
+  /** 1 when the panel faces the viewer, 0 on the far side of the helix. */
+  depthRef: React.RefObject<number>;
 }
 
 /**
@@ -235,11 +241,15 @@ export default function NotebookCard({
   hovered,
   pointerRef,
   reducedMotion,
+  depthRef,
 }: NotebookCardProps) {
   const groupRef = useRef<THREE.Group>(null);
+  const textMaterialRef = useRef<THREE.MeshBasicMaterial>(null);
+  const textMeshRef = useRef<THREE.Mesh>(null);
   const hoverValue = useRef(0);
   const hoveredRef = useRef(hovered);
   hoveredRef.current = hovered;
+  const gl = useThree((state) => state.gl);
 
   const glassGeometry = useMemo(
     () =>
@@ -266,15 +276,21 @@ export default function NotebookCard({
 
   const materials = useMemo(() => {
     const glass = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color("#0c0e17"),
-      metalness: 0.2,
-      roughness: 0.12,
+      color: new THREE.Color("#0d101b"),
+      metalness: 0.28,
+      roughness: 0.085,
+      transmission: 0.24,
+      thickness: 0.42,
+      ior: 1.45,
+      attenuationColor: new THREE.Color("#c3ccff"),
+      attenuationDistance: 0.9,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.88,
       depthWrite: false,
       clearcoat: 1,
-      clearcoatRoughness: 0.05,
+      clearcoatRoughness: 0.04,
       envMapIntensity: 1.7,
+      specularIntensity: 1,
     });
     const chrome = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color("#ffffff"),
@@ -301,6 +317,7 @@ export default function NotebookCard({
       uTime: { value: 0 },
       uSeed: { value: 1.7 + (index * 3.31) % 9.0 },
       uHover: { value: 0 },
+      uFade: { value: 1 },
       uTint: { value: tint },
     }),
     [index, tint],
@@ -329,13 +346,13 @@ export default function NotebookCard({
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 8;
+    texture.anisotropy = Math.min(16, gl.capabilities.getMaxAnisotropy());
     texture.generateMipmaps = true;
     texture.minFilter = THREE.LinearMipmapLinearFilter;
     texture.magFilter = THREE.LinearFilter;
     texture.needsUpdate = true;
     return { ctx, texture };
-  }, [subject]);
+  }, [subject, gl]);
 
   // Redraw once the Geist webfont is ready so the face text is pixel-perfect.
   useEffect(() => {
@@ -387,10 +404,19 @@ export default function NotebookCard({
     group.rotation.x = -pointer.y * 0.08 * h;
     group.rotation.y = pointer.x * 0.11 * h;
 
-    materials.glass.opacity = lerp(0.55, 0.68, h);
+    materials.glass.opacity = lerp(0.88, 0.92, h);
+    materials.glass.transmission = lerp(0.24, 0.36, h);
     materials.glass.envMapIntensity = lerp(1.7, 2.3, h);
     materials.chrome.roughness = lerp(0.07, 0.035, h);
     smokeUniforms.uHover.value = h;
+    // Fade the lettering and inner smoke on the far side of the spiral, so a
+    // rear panel never ghosts its title through the panel in focus.
+    const depth = Math.min(1, Math.max(0, depthRef.current ?? 1));
+    const t = Math.min(1, Math.max(0, (depth - 0.12) / 0.5));
+    const show = t * t * (3 - 2 * t);
+    smokeUniforms.uFade.value = lerp(0.18, 1, show);
+    if (textMaterialRef.current) textMaterialRef.current.opacity = show;
+    if (textMeshRef.current) textMeshRef.current.visible = show > 0.015;
     if (!reducedMotion) smokeUniforms.uTime.value += dt;
   });
 
@@ -400,8 +426,14 @@ export default function NotebookCard({
       <mesh geometry={glassGeometry} material={materials.glass} renderOrder={2} />
       <mesh geometry={smokeGeometry} material={smokeMaterial} position={[0, 0, FACE_Z]} renderOrder={3} />
       {textureData ? (
-        <mesh geometry={textGeometry} position={[0, 0, TEXT_Z]} renderOrder={4}>
-          <meshBasicMaterial map={textureData.texture} transparent depthWrite={false} toneMapped={false} />
+        <mesh ref={textMeshRef} geometry={textGeometry} position={[0, 0, TEXT_Z]} renderOrder={4}>
+          <meshBasicMaterial
+            ref={textMaterialRef}
+            map={textureData.texture}
+            transparent
+            depthWrite={false}
+            toneMapped={false}
+          />
         </mesh>
       ) : null}
     </group>

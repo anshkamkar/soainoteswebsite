@@ -228,6 +228,12 @@ export default function HomeClient({ library, error }: HomeClientProps) {
         />
       )}
 
+      {/* Soft top vignette so the navigation stays legible over the spine on small screens. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-40 h-28 bg-gradient-to-b from-black/85 via-black/35 to-transparent md:hidden"
+      />
+
       <Nav onSearch={() => setSearchOpen(true)} onNotebooks={goToLibrary} />
 
       {/* ------------------------------ Hero ------------------------------ */}
@@ -316,7 +322,7 @@ export default function HomeClient({ library, error }: HomeClientProps) {
             </h2>
             <p className="mt-6 max-w-[36ch] text-[14.5px] leading-relaxed text-dim">
               Every notebook, slide deck and question paper, discovered from the Drive folder as it
-              changes. Pick a glass panel to open its workspace.
+              changes. Pick a glass panel in the spiral to open its workspace.
             </p>
             <p className="mt-3 text-[12px] text-faint">
               {subjects.length} {subjects.length === 1 ? "notebook" : "notebooks"} ·{" "}
